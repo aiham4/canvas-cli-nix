@@ -1,0 +1,81 @@
+Send a User-Agent with every request ($CANVAS_USER_AGENT, or
+"canvas-cli/<version>").
+
+Since June 2026 Canvas (Instructure) refuses API requests without a
+User-Agent header: it answers with a "403 Not Authorized" HTML page, which
+canvas-cli then fails to read ("error decoding response body: expected
+value at line 1 column 1"). reqwest sends no User-Agent by default.
+https://community.instructure.com/en/discussion/658205
+
+--- a/src/auth.rs
++++ b/src/auth.rs
+@@ -59,6 +59,7 @@
+         }?;
+ 
+         let client = reqwest::Client::builder()
++            .user_agent(canvas_cli::user_agent())
+             .default_headers(
+                 std::iter::once((
+                     reqwest::header::AUTHORIZATION,
+--- a/src/download.rs
++++ b/src/download.rs
+@@ -60,6 +60,7 @@
+         } = cfg.ensure_non_empty()?;
+ 
+         let client = reqwest::Client::builder()
++            .user_agent(canvas_cli::user_agent())
+             .default_headers(
+                 std::iter::once((
+                     reqwest::header::AUTHORIZATION,
+@@ -184,7 +185,12 @@
+         PathBuf::from(&file.filename)
+     };
+ 
+-    let response = reqwest::get(&file.url).await?;
++    let response = reqwest::Client::builder()
++        .user_agent(canvas_cli::user_agent())
++        .build()?
++        .get(&file.url)
++        .send()
++        .await?;
+     let mut fsfile = std::fs::File::create(path)?;
+     let mut content = Cursor::new(response.bytes().await?);
+     std::io::copy(&mut content, &mut fsfile)?;
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -6,6 +6,14 @@
+ 
+ pub type DateTime = chrono::DateTime<chrono::Utc>;
+ 
++/// User-Agent sent with every request: since June 2026 Canvas refuses
++/// requests without one (a 403 HTML page instead of JSON). From
++/// $CANVAS_USER_AGENT if set, otherwise "canvas-cli/<version>".
++pub fn user_agent() -> String {
++    std::env::var("CANVAS_USER_AGENT")
++        .unwrap_or_else(|_| concat!("canvas-cli/", env!("CARGO_PKG_VERSION")).to_string())
++}
++
+ #[derive(Debug, Hash, Clone, PartialEq, Eq)]
+ pub struct Course {
+     pub name: String,
+--- a/src/submit.rs
++++ b/src/submit.rs
+@@ -88,6 +88,7 @@
+         println!("✓ Verified all files exist");
+ 
+         let client = reqwest::Client::builder()
++            .user_agent(canvas_cli::user_agent())
+             .default_headers(
+                 std::iter::once((
+                     reqwest::header::AUTHORIZATION,
+@@ -268,7 +269,9 @@
+         filepath
+     ));
+ 
+-    let location = Client::new()
++    let location = Client::builder()
++        .user_agent(canvas_cli::user_agent())
++        .build()?
+         .post(upload_bucket.upload_url)
+         .multipart(
+             upload_bucket
