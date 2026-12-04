@@ -1,30 +1,24 @@
-# canvas-cli, built from one fixed upstream commit plus ./user-agent.patch.
-# Works with any nixpkgs: pkgs.callPackage ./package.nix { }
+# canvas-cli, built from the source in this repository (src/, Cargo.toml,
+# Cargo.lock). Works with any nixpkgs: pkgs.callPackage ./package.nix { }
 #
-# Updating (maintainer): read the upstream changes since `rev` on GitHub,
-# put the new rev in, set both hashes to "" and build: the errors show the
-# right hashes to fill in. Then check that the patch still applies.
-{ lib, stdenv, rustPlatform, fetchFromGitHub, pkg-config, openssl, installShellFiles }:
+# Rust dependencies come from Cargo.lock directly, so there is no hash to
+# update when they change: edit Cargo.toml, run `cargo update -p <crate>`
+# (or just `cargo build`) in `nix develop`, and rebuild.
+{ lib, stdenv, rustPlatform, pkg-config, openssl, installShellFiles }:
 
 rustPlatform.buildRustPackage {
   pname = "canvas-cli";
-  version = "0.1.0-unstable-2026-03-23";
+  version = (lib.importTOML ./Cargo.toml).package.version;
 
-  src = fetchFromGitHub {
-    owner = "mbund";
-    repo = "canvas-cli";
-    rev = "a9f4507ceae4eaea29b86650073d5cde5e0dfd47"; # reviewed 2026-12-02
-    hash = "sha256-ue2EMyN00g0kPp+TxGN+A54hsL9vSvuqZCaN58Sxc2s=";
+  # Only what the build needs, so editing the README doesn't rebuild.
+  src = lib.fileset.toSource {
+    root = ./.;
+    fileset = lib.fileset.unions [ ./Cargo.toml ./Cargo.lock ./src ];
   };
 
-  # The fix: send a User-Agent ($CANVAS_USER_AGENT, otherwise
-  # "canvas-cli/0.1.0"). Canvas refuses requests without one.
-  patches = [ ./user-agent.patch ];
+  cargoLock.lockFile = ./Cargo.lock;
 
-  # Hash of all its Rust dependencies (exact versions from Cargo.lock).
-  cargoHash = "sha256-IYrUQtQ746TsKhs/3VUkFGvZlrvjHDFqQFk84JHOeF8=";
-
-  # Upstream builds its own copy of OpenSSL ("vendored"); use nixpkgs'
+  # reqwest asks for its own copy of OpenSSL ("vendored"); use nixpkgs'
   # OpenSSL instead, which gets security updates with the system.
   env.OPENSSL_NO_VENDOR = 1;
   nativeBuildInputs = [ pkg-config installShellFiles ];
@@ -40,8 +34,8 @@ rustPlatform.buildRustPackage {
   '';
 
   meta = {
-    description = "Canvas LMS from the command line (with a User-Agent fix)";
-    homepage = "https://github.com/mbund/canvas-cli";
+    description = "Canvas LMS from the command line, with browser sign-in";
+    homepage = "https://github.com/aiham4/canvas-cli-nix";
     license = lib.licenses.gpl3Plus;
     mainProgram = "canvas-cli";
     platforms = lib.platforms.unix;
