@@ -22,7 +22,7 @@ let
     ${lib.optionalString (cfg.tokenFile != null) ''
       # Help and completions work without a token.
       case "''${1:-}" in
-        ""|-h|--help|help|-V|--version|completions) ;;
+        -h|--help|help|-V|--version|completions) ;;
         *)
           if [ ! -r "${cfg.tokenFile}" ]; then
             echo "canvas-cli: can't read your token file: ${cfg.tokenFile}" >&2
@@ -51,7 +51,7 @@ in
       type = lib.types.package;
       # Built with your own nixpkgs.
       default = pkgs.callPackage ./package.nix { };
-      defaultText = lib.literalMD "canvas-cli with the User-Agent fix, from this flake";
+      defaultText = lib.literalMD "canvas-cli built from this repository";
       description = "The canvas-cli package to use.";
     };
 
@@ -71,9 +71,11 @@ in
       example = "candroid/8.12.0 (300)";
       description = ''
         How canvas-cli introduces itself to Canvas (User-Agent). `null`:
+        the one `canvas-cli auth --browser` saved, otherwise
         "canvas-cli/0.1.0", right for a token you made in Canvas
         yourself. For a token that belongs to the Canvas Android app, use
-        that app's User-Agent (example).
+        that app's User-Agent (example). When set, it's used instead of
+        the one a browser sign-in saved.
       '';
     };
 
@@ -84,8 +86,9 @@ in
       description = ''
         File containing your Canvas access token, read every time
         canvas-cli runs: e.g. a sops-nix or agenix secret. `$HOME` works
-        in the path, `~` doesn't. `null`: the token you gave
-        `canvas-cli auth` (saved in plain text in ~/.config/canvas-cli/).
+        in the path, `~` doesn't. `null`: the sign-in from
+        `canvas-cli auth` (saved in plain text in ~/.config/canvas-cli/,
+        readable only by you). When set, a browser sign-in is not used.
       '';
     };
   };

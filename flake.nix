@@ -1,7 +1,7 @@
-# canvas-cli for Nix and NixOS, with the fix that makes it work again.
+# canvas-cli (Canvas LMS from the terminal), its source and how to install
 # What it is and how to use it: README.md.
 {
-  description = "canvas-cli (Canvas LMS from the terminal) with a User-Agent fix";
+  description = "canvas-cli (Canvas LMS from the terminal) with browser sign-in";
 
   # Your config can replace this with its own nixpkgs
   # (inputs.nixpkgs.follows = "nixpkgs"), see README.md.
@@ -19,6 +19,15 @@
       packages = forEachSystem (pkgs: rec {
         canvas-cli = pkgs.callPackage ./package.nix { };
         default = canvas-cli;
+      });
+
+      # Working on the code:  nix develop, then cargo build / test / run.
+      devShells = forEachSystem (pkgs: {
+        default = pkgs.mkShell {
+          inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.canvas-cli ];
+          packages = [ pkgs.clippy pkgs.rustfmt pkgs.rust-analyzer ];
+          OPENSSL_NO_VENDOR = 1;
+        };
       });
 
       # Adds pkgs.canvas-cli to your nixpkgs.
