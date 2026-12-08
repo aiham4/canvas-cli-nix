@@ -5,13 +5,13 @@ use std::{
 
 use crate::Config;
 use anyhow::{anyhow, Context};
+use canvas_cli::ui::Select;
 use canvas_cli::{
     browse::{self, Item, Picked, Tree},
     preview, safe_file_name, ui, with_spinner, Canvas, Course, DateTime,
 };
 use futures::StreamExt;
 use indicatif::{ProgressBar, ProgressStyle};
-use inquire::Select;
 use regex::Regex;
 use serde_derive::Deserialize;
 
@@ -42,6 +42,7 @@ struct File {
 /// A course's Files: folders and files, as `browse` shows them.
 struct CourseFiles {
     canvas: Canvas,
+    course_id: u64,
     root: u64,
     folders: HashMap<u64, Folder>,
     subfolders: HashMap<u64, Vec<u64>>,
@@ -139,6 +140,7 @@ impl CourseFiles {
         }
         Ok(CourseFiles {
             canvas: canvas.clone(),
+            course_id: course.id,
             root,
             folders: folders.into_iter().map(|f| (f.id, f)).collect(),
             subfolders,
@@ -307,6 +309,28 @@ impl Tree for CourseFiles {
 
     fn can_preview(&self) -> bool {
         true
+    }
+
+    /// The folder's page in Canvas: /courses/1/files/folder/Week%201/...
+    fn web_page(&self, dir: &Node) -> Option<String> {
+        let Node::Folder(id) = dir else {
+            return None;
+        };
+        let mut url = url::Url::parse(
+            &self
+                .canvas
+                .url(&format!("/courses/{}/files", self.course_id)),
+        )
+        .ok()?;
+        let path = self.folder_path(*id);
+        if !path.is_empty() {
+            let mut segments = url.path_segments_mut().ok()?;
+            segments.push("folder");
+            for name in &path {
+                segments.push(name);
+            }
+        }
+        Some(url.to_string())
     }
 
     fn preview(&mut self, file: &Node, crumbs: &[&str]) -> Result<String, anyhow::Error> {
@@ -504,7 +528,9 @@ pub async fn run(
     layout: Option<Layout>,
 ) -> Result<(), anyhow::Error> {
     let browsing = file_ids.is_none();
+    let _web = ui::web(format!("/courses/{}/files", course.id));
     ui::page(&[&course.name, "Files"]);
+
     let mut tree = CourseFiles::load(canvas, course).await?;
     if tree.files.is_empty() {
         ui::say("No files available");

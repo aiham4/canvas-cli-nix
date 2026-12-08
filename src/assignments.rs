@@ -15,9 +15,9 @@ use std::fmt::Display;
 
 use crate::{submit, Config};
 use anyhow::anyhow;
-use canvas_cli::{html_to_text, preview, ui, with_spinner, Canvas, Course, DateTime};
+use canvas_cli::ui::Select;
+use canvas_cli::{html_to_text, ui, with_spinner, Canvas, Course, DateTime};
 use colored::Colorize;
-use inquire::Select;
 use serde_derive::Deserialize;
 
 #[derive(Deserialize, Debug, Clone)]
@@ -121,7 +121,7 @@ impl Report {
     }
 }
 
-fn format_score(score: f64) -> String {
+pub(crate) fn format_score(score: f64) -> String {
     if score.fract() == 0.0 {
         format!("{}", score as i64)
     } else {
@@ -310,7 +310,7 @@ impl Assignment {
     }
 }
 
-fn due(due_at: Option<DateTime>) -> String {
+pub(crate) fn due(due_at: Option<DateTime>) -> String {
     match due_at {
         Some(due) => format!(
             "due {}",
@@ -394,6 +394,7 @@ pub async fn run(canvas: &Canvas, course: &Course, list: bool) -> Result<(), any
         Some(ui::Session::start()?)
     };
     let crumbs = [course.name.as_str(), "Assignments"];
+    let _web = ui::web(format!("/courses/{}/assignments", course.id));
     ui::page(&crumbs);
     let assignments = with_spinner("Getting the assignments", fetch(canvas, course)).await?;
     if assignments.is_empty() {
@@ -506,6 +507,12 @@ async fn assignment_page(
         "Assignments",
         assignment.name.as_str(),
     ];
+    let _web = ui::web(
+        assignment
+            .html_url
+            .clone()
+            .unwrap_or_else(|| format!("/courses/{}/assignments/{}", course.id, assignment.id)),
+    );
     ui::page(&crumbs);
     // Your submission, fresh (with the reports, if you may see them),
     // and the newer kind of reports.
@@ -635,24 +642,32 @@ async fn assignment_page(
             }
             IN_BROWSER => {
                 let url = assignment.html_url.clone().unwrap_or_default();
-                open_in_browser(canvas, &url).await?;
+                canvas_cli::open_in_browser(canvas, &url).await?;
                 ui::say(format!("✓ Opened {} in your browser", assignment.name));
             }
             label => {
                 let Some((_, url)) = report_choices.iter().find(|(l, _)| l == label) else {
                     return Err(anyhow!("Unknown choice"));
                 };
-                open_in_browser(canvas, url).await?;
+                canvas_cli::open_in_browser(canvas, url).await?;
                 ui::say("✓ Opened the Turnitin report in your browser");
             }
         }
     }
 }
 
-/// Open a Canvas page in the default browser, signed in if Canvas allows.
-async fn open_in_browser(canvas: &Canvas, path: &str) -> Result<(), anyhow::Error> {
-    let url = with_spinner("Opening your browser", canvas.web_url(path)).await;
-    preview::open_url(&url)
+/// One assignment's page (from Grades, Modules): by its ID.
+pub async fn open(canvas: &Canvas, course: &Course, id: u64) -> Result<(), anyhow::Error> {
+    let assignment: Assignment = with_spinner(
+        "Getting the assignment",
+        canvas.get(format!(
+            "/api/v1/courses/{}/assignments/{}?include[]=submission",
+            course.id, id
+        )),
+    )
+    .await?;
+    assignment_page(canvas, course, &assignment).await?;
+    Ok(())
 }
 
 #[cfg(test)]

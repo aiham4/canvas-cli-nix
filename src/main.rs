@@ -6,7 +6,9 @@ use std::env;
 pub mod announcements;
 pub mod assignments;
 pub mod auth;
+pub mod discussions;
 pub mod download;
+pub mod grades;
 pub mod groups;
 pub mod home;
 pub mod linked;
@@ -80,8 +82,10 @@ pub fn canvas(cfg: &Config) -> Result<canvas_cli::Canvas, anyhow::Error> {
 /// Use Canvas LMS from the command line.
 ///
 /// Without a command: your courses page (new announcements, your school's
-/// announcements, settings), then what to do in a course (files,
-/// assignments and Turnitin reports, announcements, people and groups).
+/// announcements, settings), then what to do in a course (modules, files,
+/// assignments and Turnitin reports, grades, announcements, discussions,
+/// people and groups, and the course's other pages in your browser).
+/// Ctrl+B on any page opens it in your browser, signed in.
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about)]
 struct Args {
@@ -98,8 +102,11 @@ enum Action {
     Auth(auth::AuthCommand),
     Download(download::DownloadCommand),
     Submit(submit::SubmitCommand),
+    Modules(modules::ModulesCommand),
     Assignments(assignments::AssignmentsCommand),
+    Grades(grades::GradesCommand),
     Announcements(announcements::AnnouncementsCommand),
+    Discussions(discussions::DiscussionsCommand),
     People(people::PeopleCommand),
     Groups(groups::GroupsCommand),
     Modules(modules::ModulesCommand),
@@ -165,8 +172,11 @@ async fn main() -> Result<(), anyhow::Error> {
         None => menu::run(&mut saved, args.course).await,
         Some(Action::Download(command)) => command.action(&cfg).await,
         Some(Action::Submit(command)) => command.action(&cfg).await,
+        Some(Action::Modules(command)) => command.action(&cfg).await,
         Some(Action::Assignments(command)) => command.action(&cfg).await,
+        Some(Action::Grades(command)) => command.action(&cfg).await,
         Some(Action::Announcements(command)) => command.action(&cfg).await,
+        Some(Action::Discussions(command)) => command.action(&cfg).await,
         Some(Action::People(command)) => command.action(&cfg).await,
         Some(Action::Groups(command)) => command.action(&cfg).await,
         Some(Action::Modules(command)) => command.action(&cfg).await,
@@ -183,9 +193,9 @@ async fn main() -> Result<(), anyhow::Error> {
 mod menu {
     use super::*;
     use crate::home::{Choice, Home};
+    use canvas_cli::ui::{Confirm, Select};
     use canvas_cli::{ui, Canvas, Course};
     use colored::Colorize;
-    use inquire::{Confirm, Select};
 
     /// What to do after leaving a course.
     enum Next {
@@ -206,6 +216,8 @@ mod menu {
     pub async fn run(saved: &mut Config, course_id: Option<u64>) -> Result<(), anyhow::Error> {
         // Full screen: every page replaces the one before.
         let _session = ui::Session::start()?;
+        // Ctrl+B on the courses page: the Canvas dashboard.
+        let _web = ui::web("/");
         let canvas = connect(saved).await?;
         let mut home = Home::load(&canvas, &saved.settings).await?;
 
@@ -405,21 +417,51 @@ mod menu {
         }
     }
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, PartialEq, Eq)]
     enum Item {
+        Modules,
         Files,
         Assignments,
+        Grades,
         Announcements,
         Modules,
         Pages,
         People,
+        /// A page of the course only the browser shows: (address, name).
+        Web(String, String),
         Courses,
         Settings,
         Quit,
     }
 
+    /// A page in the course's navigation (Home, Syllabus, Modules, ...).
+    #[derive(serde_derive::Deserialize, Debug)]
+    struct Tab {
+        id: String,
+        label: String,
+        html_url: Option<String>,
+        /// Hidden from students (teachers see these).
+        #[serde(default)]
+        hidden: bool,
+    }
+
+    /// Pages canvas-cli shows itself (the rest open in the browser).
+    const OWN_PAGES: [&str; 7] = [
+        "modules",
+        "files",
+        "assignments",
+        "grades",
+        "announcements",
+        "discussions",
+        "people",
+    ];
+
     /// What you can do in a course; Announcements says how many are new.
-    fn entries(unread: usize) -> Vec<(Item, String)> {
+    /// With the course's pages (`tabs`, if Canvas listed them): Modules,
+    /// Grades and Discussions only where the course has them, and its
+    /// other pages to open in the browser.
+    fn entries(unread: usize, tabs: Option<&[Tab]>) -> Vec<(Item, String)> {
+        let has = |id: &str| tabs.is_none_or(|tabs| tabs.iter().any(|t| t.id == id));
         let announcements = if unread > 0 {
             format!(
                 "Announcements  {}",
@@ -457,19 +499,38 @@ mod menu {
         } else {
             0
         };
+        let _web = ui::web(format!("/courses/{}", course.id));
+        ui::page(&[&title]);
+        // The course's pages, for its menu (without them: the usual one).
+        let tabs: Option<Vec<Tab>> = {
+            let canvas = connect(saved).await?;
+            canvas_cli::with_spinner(
+                "Opening the course",
+                canvas.get_all::<Tab>(format!("/api/v1/courses/{}/tabs", course.id)),
+            )
+            .await
+            .ok()
+        };
         let mut cursor = 0;
         loop {
             ui::page(&[&title]);
-            let entries = entries(unread);
-            let labels: Vec<String> = entries.iter().map(|(_, label)| label.clone()).collect();
-            let choice = match Select::new("What do you want to do?", labels.clone())
+            let entries = entries(unread, tabs.as_deref());
+            let choices: Vec<canvas_cli::Numbered<&str>> = entries
+                .iter()
+                .enumerate()
+                .map(|(i, (_, label))| canvas_cli::Numbered(i, label.as_str()))
+                .collect();
+            let choice = match Select::new("What do you want to do?", choices)
                 .with_starting_cursor(cursor)
-                .with_help_message("↑↓ to move, enter to choose, esc for your courses")
+                .with_page_size(25)
+                .with_help_message(
+                    "↑↓ to move, enter to choose, esc for your courses, ↗ opens in your browser",
+                )
                 .prompt()
             {
-                Ok(label) => {
-                    cursor = labels.iter().position(|l| *l == label).unwrap_or(0);
-                    entries[cursor].0
+                Ok(choice) => {
+                    cursor = choice.0;
+                    entries[cursor].0.clone()
                 }
                 Err(inquire::InquireError::OperationCanceled) => Item::Courses,
                 Err(e) => return Err(e.into()),
@@ -481,7 +542,13 @@ mod menu {
                     let layout = saved.settings.download_layout.layout();
                     download::run(&canvas, &course, None, None, layout).await
                 }
+                Item::Modules => modules::run(&canvas, &course, false).await,
                 Item::Assignments => assignments::run(&canvas, &course, false).await,
+                Item::Grades => grades::run(&canvas, &course, false).await,
+                Item::Discussions => discussions::run(&canvas, &course, false).await,
+                Item::Web(url, name) => canvas_cli::open_in_browser(&canvas, &url)
+                    .await
+                    .map(|()| ui::say(format!("{} Opened {} in your browser", "✓".green(), name))),
                 Item::Announcements => {
                     let result = announcements::run(&canvas, &course, false).await;
                     // You've probably read some: count again (one request).
@@ -520,7 +587,9 @@ mod menu {
         const EVERYONE: &str = "Everyone in the course";
         const GROUPS: &str = "Groups";
         let choices = vec![EVERYONE, GROUPS];
+        let _web = ui::web(format!("/courses/{}/users", course.id));
         let mut cursor = 0;
+
         loop {
             ui::page(&[&course.name, "People and groups"]);
             let Some(choice) = Select::new("Which?", choices.clone())

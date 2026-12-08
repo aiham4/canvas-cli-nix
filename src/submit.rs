@@ -6,9 +6,9 @@ use std::{
 
 use crate::Config;
 use anyhow::{anyhow, Context};
+use canvas_cli::ui::{Confirm, Select};
 use canvas_cli::{browse, ui, with_spinner, Canvas, Course, DateTime};
 use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
-use inquire::{Confirm, Select};
 use regex::Regex;
 use reqwest::{multipart::Form, Client};
 use serde_derive::Deserialize;
@@ -135,6 +135,7 @@ pub async fn run(
     assignment_id: Option<u64>,
     mut files: Vec<PathBuf>,
 ) -> Result<(), anyhow::Error> {
+    let _web = ui::web(format!("/courses/{}/assignments", course.id));
     ui::page(&[&course.name, "Assignments"]);
     let assignment = if let Some(assignment_id) = assignment_id {
         let a = with_spinner(
@@ -184,8 +185,13 @@ pub async fn run(
             .prompt()?
     };
 
+    let _assignment_web = ui::web(format!(
+        "/courses/{}/assignments/{}",
+        course.id, assignment.id
+    ));
     if files.is_empty() {
         let start = std::env::current_dir()?;
+
         let picked = browse::pick(
             &mut browse::LocalFiles { show_hidden: false },
             browse::LocalFiles::chain(&start),
