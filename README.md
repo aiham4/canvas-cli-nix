@@ -46,7 +46,7 @@ nothing is pre-built.
 ## Try it
 
 ```sh
-nix run github:am-erican57/canvas-cli-nix -- auth --browser
+nix run github:aiham4/canvas-cli-nix -- auth --browser
 ```
 
 ## Install (NixOS with flakes)
@@ -55,7 +55,7 @@ In your `flake.nix`, add the input:
 
 ```nix
 inputs.canvas-cli = {
-  url = "github:am-erican57/canvas-cli-nix";
+  url = "github:aiham4/canvas-cli-nix";
   inputs.nixpkgs.follows = "nixpkgs"; # use your nixpkgs, no second copy
 };
 ```
@@ -82,7 +82,7 @@ Other ways:
   ```nix
   environment.systemPackages = [
     (pkgs.callPackage "${builtins.fetchTarball
-      "https://github.com/am-erican57/canvas-cli-nix/archive/main.tar.gz"}/package.nix" { })
+      "https://github.com/aiham4/canvas-cli-nix/archive/main.tar.gz"}/package.nix" { })
   ];
   ```
 - **Without Nix:** `cargo install --path .` (needs Rust and OpenSSL).

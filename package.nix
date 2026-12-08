@@ -35,7 +35,7 @@ rustPlatform.buildRustPackage {
 
   meta = {
     description = "Canvas LMS from the command line, with browser sign-in";
-    homepage = "https://github.com/am-erican57/canvas-cli-nix";
+    homepage = "https://github.com/aiham4/canvas-cli-nix";
     license = lib.licenses.gpl3Plus;
     mainProgram = "canvas-cli";
     platforms = lib.platforms.unix;

@@ -15,7 +15,7 @@
         nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
-      # The program itself:  nix run github:am-erican57/canvas-cli-nix -- --help
+      # The program itself:  nix run github:aiham4/canvas-cli-nix -- --help
       packages = forEachSystem (pkgs: rec {
         canvas-cli = pkgs.callPackage ./package.nix { };
         default = canvas-cli;
