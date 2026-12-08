@@ -9,6 +9,8 @@ pub mod auth;
 pub mod download;
 pub mod groups;
 pub mod home;
+pub mod modules;
+pub mod pages;
 pub mod people;
 pub mod settings;
 pub mod submit;
@@ -99,6 +101,8 @@ enum Action {
     Announcements(announcements::AnnouncementsCommand),
     People(people::PeopleCommand),
     Groups(groups::GroupsCommand),
+    Modules(modules::ModulesCommand),
+    Pages(pages::PagesCommand),
 
     /// Generate shell completions
     Completions {
@@ -164,6 +168,8 @@ async fn main() -> Result<(), anyhow::Error> {
         Some(Action::Announcements(command)) => command.action(&cfg).await,
         Some(Action::People(command)) => command.action(&cfg).await,
         Some(Action::Groups(command)) => command.action(&cfg).await,
+        Some(Action::Modules(command)) => command.action(&cfg).await,
+        Some(Action::Pages(command)) => command.action(&cfg).await,
         Some(Action::Auth(_) | Action::Completions { .. }) => unreachable!(),
     };
     match result {
@@ -403,6 +409,8 @@ mod menu {
         Files,
         Assignments,
         Announcements,
+        Modules,
+        Pages,
         People,
         Courses,
         Settings,
@@ -423,6 +431,8 @@ mod menu {
             (Item::Files, "Files".to_owned()),
             (Item::Assignments, "Assignments".to_owned()),
             (Item::Announcements, announcements),
+            (Item::Modules, "Modules".to_owned()),
+            (Item::Pages, "Pages".to_owned()),
             (Item::People, "People and groups".to_owned()),
             (Item::Courses, "Other courses".to_owned()),
             (Item::Settings, "Settings".to_owned()),
@@ -488,6 +498,8 @@ mod menu {
                     }
                     result
                 }
+                Item::Modules => modules::run(&canvas, &course).await,
+                Item::Pages => pages::run(&canvas, &course, false).await,
                 Item::People => people_and_groups(&canvas, &course).await,
                 Item::Courses => return Ok(Next::Courses),
                 Item::Settings => return Ok(Next::Settings),

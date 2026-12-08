@@ -293,7 +293,7 @@ fn attachment_name(a: &Attachment) -> String {
 
 /// Show text; through $PAGER (default `less -R`) if it's longer than the
 /// terminal.
-fn pager(text: &str) {
+pub(crate) fn pager(text: &str) {
     use std::io::IsTerminal;
     let height = crossterm::terminal::size()
         .map(|(_, h)| h as usize)

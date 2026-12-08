@@ -405,7 +405,15 @@ pub fn html_to_text(html: &str) -> String {
                 }
                 ("h1" | "h2" | "h3" | "h4" | "h5" | "h6", _) => newline(&mut out, 2),
                 ("tr" | "dt" | "dd", _) => newline(&mut out, 1),
-                ("td" | "th", false) => out.push_str("  "),
+                ("td" | "th", false) => {
+                    // Cells side by side: "a │ b │ c".
+                    let line = out.rsplit('\n').next().unwrap_or("");
+                    if !line.trim().is_empty() {
+                        let trimmed_len = out.trim_end_matches([' ', '\t']).len();
+                        out.truncate(trimmed_len);
+                        out.push_str(" │ ");
+                    }
+                }
                 ("hr", _) => {
                     newline(&mut out, 1);
                     out.push_str("────────");
@@ -916,6 +924,13 @@ mod tests {
             html_to_text(html),
             "Slides: here <https://example.edu/s.pdf>\nQ&A <3 €5 A"
         );
+    }
+
+    #[test]
+    fn html_tables() {
+        let html = "<table><tr><th>Group</th><th>Qubit</th></tr>\
+                    <tr><td>6</td><td>Silicon <b>spin</b></td></tr></table>";
+        assert_eq!(html_to_text(html), "Group │ Qubit\n6 │ Silicon spin");
     }
 
     #[test]

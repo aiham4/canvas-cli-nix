@@ -58,13 +58,45 @@ enum Node {
 impl CourseFiles {
     async fn load(canvas: &Canvas, course: &Course) -> Result<CourseFiles, anyhow::Error> {
         let (folders, files) = with_spinner("Getting the course's files", async {
-            futures::try_join!(
+            futures::join!(
                 canvas.get_all::<Folder>(format!("/api/v1/courses/{}/folders", course.id)),
                 canvas.get_all::<File>(format!("/api/v1/courses/{}/files", course.id)),
             )
         })
-        .await
-        .context("Couldn't get the course's files (its Files page may be turned off)")?;
+        .await;
+
+        // With the course's Files tab turned off, Canvas refuses to list
+        // its files (403), but the ones its modules link to still open, as
+        // on the web: use those.
+        let (files, from_modules) = match files {
+            Ok(files) => (files, false),
+            Err(e) => {
+                let files = files_in_modules(canvas, course).await.unwrap_or_default();
+                if files.is_empty() {
+                    return Err(e.context(
+                        "Couldn't get the course's files (its Files page may be turned off)",
+                    ));
+                }
+                ui::say(format!(
+                    "Canvas won't list this course's files (its Files page is turned off): \
+                     showing the {} files its modules link to",
+                    files.len()
+                ));
+                (files, true)
+            }
+        };
+        let folders = match folders {
+            Ok(folders) => folders,
+            // Without folders: all the files at the top.
+            Err(_) if from_modules => vec![Folder {
+                id: 0,
+                name: course.name.clone(),
+                parent_folder_id: None,
+                locked_for_user: false,
+                hidden_for_user: false,
+            }],
+            Err(e) => return Err(e.context("Couldn't get the course's folders")),
+        };
 
         let root = folders
             .iter()
@@ -113,6 +145,29 @@ impl CourseFiles {
         path.reverse();
         path
     }
+}
+
+/// The course's files that its modules link to, looked up one by one
+/// (works when Canvas won't list the course's files). Ones you may not
+/// see are left out.
+async fn files_in_modules(canvas: &Canvas, course: &Course) -> Result<Vec<File>, anyhow::Error> {
+    let ids = crate::modules::file_ids(canvas, course).await?;
+    let found: Vec<Result<File, anyhow::Error>> = with_spinner(
+        format!("Looking up the {} files in the modules", ids.len()),
+        futures::stream::iter(ids.into_iter().map(|id| {
+            canvas.get::<File>(format!("/api/v1/courses/{}/files/{}", course.id, id))
+        }))
+        .buffered(8)
+        .collect(),
+    )
+    .await;
+    Ok(found
+        .into_iter()
+        .filter_map(|file| {
+            file.map_err(|e| log::debug!("Skipping a module file: {:#}", e))
+                .ok()
+        })
+        .collect())
 }
 
 impl Tree for CourseFiles {
