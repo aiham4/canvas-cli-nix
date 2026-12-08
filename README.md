@@ -1,9 +1,11 @@
 # canvas-cli
 
 Use Canvas LMS from the terminal: sign in once with your browser, then
-pick a course and browse, open and download its files, see your
-assignments, grades and Turnitin reports, submit, read announcements,
-modules and pages, see who's in it and manage your groups.
+pick a course and go through its modules, browse, open and download its
+files, see your assignments, grades and Turnitin reports, submit, read
+announcements, read and reply to discussions, see who's in it and manage
+your groups. `ctrl+b` opens the page you're on in your browser, signed
+in.
 
 ```sh
 canvas-cli auth --browser         # sign in (once), see "Log in" below
@@ -27,25 +29,28 @@ NixOS, with these changes:
 - **Courses page first.** `canvas-cli` opens on your courses, with how
   many announcements are new in each (counted in the background, so you
   never wait for them), your school's announcements in a box above, and
-  mark-all-as-read one key away. Pick a course for its Files,
-  Assignments, Announcements, Modules, Pages, and People and groups.
+  mark-all-as-read one key away. Pick a course for its Modules, Files,
+  Assignments, Grades, Announcements, Discussions, and People and groups;
+  the course's other pages (Syllabus, Quizzes, Zoom, ...) open in your
+  browser.
 - **Files with their folders.** Browse a course's folders, select files
   and whole folders, and download them in the same folders or all in one.
   Or just open a file for a look: it's a temporary copy, deleted when you
-  close it. Files that Canvas leaves out of the list (hidden in Files,
-  or the Files tab turned off) but that the course links to from its
-  modules, pages (a schedule, say), syllabus or assignments are there
-  too.
+  close it.
 - **Assignments and Turnitin.** Due dates, what you handed in, your
   grades, and your Turnitin similarity scores, with the full report one
   key away (in your browser, already signed in).
+- **Modules, Grades and Discussions**, new: go through a course's modules
+  item by item (pages, files, assignments, discussions and links, with
+  what each one asks of you, marked off as you go), see your grades per
+  assignment group with the course total, and read and reply to
+  discussions (yours in a group discussion is your group's).
 - **Announcements, People and Groups**, new: read announcements (and
   their attachments), see who's in a course, and join, switch, leave,
   start, rename and fill groups.
-- **Modules and Pages**, new: a course's modules in order (pages read as
-  text, files opened or downloaded, the rest in your browser), or all of
-  it printed at once; download every file in the modules in one go,
-  which also works when the course's Files tab is turned off.
+- **`ctrl+b` opens it in your browser**, on any page: the course, a
+  module item, an assignment, a discussion, a folder of files, a group...
+  It's opened signed in, the same way as the Turnitin reports.
 
 The source is in this repository (`src/`); Nix builds it on your machine,
 nothing is pre-built.
@@ -224,12 +229,17 @@ New announcements checked 4 minutes ago
   (usually reading and downloading, not submitting).
 - **Settings** (`s`), see below.
 
-Keys: `↑` `↓` (or `j` `k`), `enter` to open, `q` or `esc` to quit.
+Keys: `↑` `↓` (or `j` `k`), `enter` to open, `ctrl+b` for Canvas'
+dashboard in your browser, `q` or `esc` to quit.
 
-Opening a course gives its menu: **Files**, **Assignments**,
-**Announcements** (with `● n new`), **Modules**, **Pages**, **People and
-groups**, and **Other
-courses** (back to the courses page, as is `esc`), **Settings**, **Quit**.
+Opening a course gives its menu: **Modules**, **Files**, **Assignments**,
+**Grades**, **Announcements** (with `● n new`), **Discussions**, **People
+and groups**, then the course's other pages, marked `↗` (Home, Pages,
+Syllabus, Quizzes, its external tools and links, ... whatever the course
+shows in its menu on the website), which open in your browser, signed
+in. Last come **Other courses** (back to the courses page, as is `esc`),
+**Settings** and **Quit**. Modules, Grades and Discussions are left out
+when the course has hidden them.
 
 canvas-cli takes over the terminal while you use it (like `less` or
 `vim`): each screen replaces the previous one, with where you are at the
@@ -238,24 +248,46 @@ in Group 2", errors) is shown at the top of the next screen. When you
 quit, your terminal is back as it was, with a list of those messages
 underneath. Pages of text (an announcement, a person, a group's members)
 scroll with `↑` `↓`, PgUp/PgDn (or `space`/`b`) and Home/End; `esc`, `q`
-or `enter` go back.
+or `enter` go back. In lists, typing filters them (every word you type
+must appear); `esc` goes back.
 
+**`ctrl+b`, everywhere,** opens the page you're on in your browser:
+the course's home in the course menu, the assignment you're looking at,
+the discussion, the module item, the folder in the file browser, the
+group, the settings... canvas-cli asks Canvas for a one-time sign-in
+link (`/login/session_token`, the way the mobile app opens web pages), so
+the browser opens it signed in instead of at the login page. The page
+stays where it is in the terminal.
+
+- **Modules.** Every module with its items in order, starting at the
+  first module you haven't completed:
+
+  ```
+  Week 1  2/5 done  (in order)
+      Read first
+      Introduction  page  ✓ view
+        syllabus.pdf  file  ✓ view
+      Homework 1  assignment  due Thu 2026-12-10 23:59  ○ submit
+      Questions about week 1  discussion  ○ contribute
+      Quiz 1  quiz ↗  ○ score at least 7
+  Week 3  locked until Sun 2026-12-20 01:00
+  ```
+
+  Each item shows what the module asks of it (`○` to do, `✓` done):
+  view it, mark it done, submit, contribute, score at least... Enter
+  opens an item: a page is shown right there, a file can be opened (a
+  temporary copy, see Files) or downloaded, assignments and discussions
+  open as in their own parts below, links open in your browser, and so do
+  quizzes and external tools (marked `↗`). Viewing an item ticks off
+  "view"; items to mark as done ask whether to (no by default).
+- **Grades.** Your total (when the course shows it to students, also
+  what it would be with work that isn't graded yet counted as 0), and
+  every assignment per assignment group, with your score, letter grade,
+  missing/excused/being graded, and each group's weight and score
+  (computed the way Canvas does, left out when the group drops its
+  lowest or highest scores). Enter opens the assignment.
 - **Files: browse and download.** A full-screen browser of the course's
-  Files, plus the files Canvas leaves out of that list but the course
-  links to: from its modules, its pages (a schedule page with the
-  slides, say; with the Pages tab off, the pages in its modules and the
-  front page), the syllabus and the assignments' descriptions. Only
-  links count, not pictures shown in a page. Canvas leaves files out:
-  - **hidden in Files** ("only available with a link"): they're in an
-    extra folder, "Linked from pages (hidden in Files)", with a folder
-    for each place they're linked from;
-  - **all of them**, when the course turns its Files tab off: then the
-    top shows a folder for each place that links files (a module, a
-    page, "Syllabus", an assignment).
-
-  Each file shows up once, where it's linked first (modules first).
-  Looking through all that takes a moment longer when the course has
-  many pages.
+  Files:
 
   | Key | |
   |---|---|
@@ -311,14 +343,15 @@ or `enter` go back.
   as read** at the top when some are. Opening one shows
   it as a page, marks it read, and offers to open its attachments (a
   temporary copy, as above) or download them into the current folder.
-- **Modules.** The course's modules (the way the course is laid out on
-  its Modules page), then the items in one. A page opens as text (tables
-  as `a │ b` rows), a file can be opened (temporary copy, as above) or
-  downloaded into the current folder, anything else (assignments,
-  quizzes, links) asks to open it in your browser.
-- **Pages.** The course's pages (the front page first, then by title),
-  each opened as text. Some courses turn the Pages tab off; their pages
-  can still be read through Modules.
+- **Discussions.** Pinned ones first, then by latest activity, with how
+  many replies and how many are new (● for a discussion with something
+  new), and whether it's graded, a group discussion or closed. Opening
+  one shows the topic and all replies as a thread (new ones marked ●) and
+  marks them read. Then **reply** to the topic or to someone's post (in
+  your `$VISUAL`/`$EDITOR` if set, otherwise on one line; you see it
+  before it's posted), or open/download its attachments. Discussions
+  where you must post first say so, and show the replies once you have.
+  A group discussion opens your group's copy of it.
 - **People and groups**, then:
   - **Everyone in the course**, teachers first; type to search, enter for
     details (role, section, email if Canvas shows it).
@@ -333,18 +366,6 @@ or `enter` go back.
 `esc` goes back a step; `esc` in the course menu goes back to your
 courses. (`canvas-cli submit` still submits straight from the command
 line.)
-
-Modules and pages also work straight from the command line (`-c <id>`:
-the course; without it you pick one):
-
-| Command | Does |
-|---|---|
-| `canvas-cli modules --list` | print all modules and their items (through your pager when it's long) |
-| `canvas-cli modules --list --pages` | the same, with the text of every page in them |
-| `-m <name>` (with `--list` or `-d`) | only modules whose name contains `<name>` (any case) |
-| `canvas-cli modules -d <folder>` | download every file in the modules into `<folder>/<module>/` (files already there with the same size are skipped) |
-| `canvas-cli pages --list` | print the course's pages with their addresses |
-| `canvas-cli pages <page>` | print one page: its address (what follows `/pages/` in its link) or part of its title |
 
 ### Settings
 
@@ -366,7 +387,10 @@ canvas-cli download [-c <course ID>] [-d folder] [--layout folders|flat|here] [<
 canvas-cli assignments [-c <course ID>] [--list]
 canvas-cli submit [-c <course ID>] [-a <assignment ID>] [files...]
 canvas-cli submit -u <assignment URL> a.pdf b.zip
+canvas-cli modules [-c <course ID>] [--list]
+canvas-cli grades [-c <course ID>] [--list]
 canvas-cli announcements [-c <course ID>] [--list]
+canvas-cli discussions [-c <course ID>] [--list]
 canvas-cli people [-c <course ID>] [--role teacher] [--search ann] [--list]
 canvas-cli groups [-c <course ID>] [--list]
 ```
@@ -425,15 +449,15 @@ New files must be `git add`ed before `nix build`/`nix run .` see them
     GraphQL, signed-in browser links, error messages), courses,
     announcement counts, school announcements, HTML to text.
   - `ui.rs`: the full-screen screens (each replacing the last), messages,
-    pages of text.
+    pages of text, `ctrl+b` (which web page you're on).
+  - `prompt.rs`: the menus, checklists, yes/no questions and text input
+    (type to filter, `ctrl+b`).
   - `browse.rs`: the full-screen file and folder browser.
   - `preview.rs`: opening a temporary copy of a file in its app, and
     noticing when it's closed; opening web pages.
-  - `download.rs`, `assignments.rs` (with Turnitin), `submit.rs`,
-    `announcements.rs`, `modules.rs`, `pages.rs`, `people.rs`,
-    `groups.rs`: the parts of the menu / the commands.
-  - `linked.rs`: the files a course links to (modules, pages, syllabus,
-    assignments), for `download`.
+  - `modules.rs`, `download.rs`, `assignments.rs` (with Turnitin),
+    `grades.rs`, `submit.rs`, `announcements.rs`, `discussions.rs`,
+    `people.rs`, `groups.rs`: the parts of the menu / the commands.
 - `Cargo.toml`, `Cargo.lock`: Rust package and exact dependency versions.
 - `package.nix`: the Nix build (nixpkgs' OpenSSL instead of a bundled
   copy, tab completion).
