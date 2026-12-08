@@ -56,22 +56,72 @@ enum Node {
     File(u64),
 }
 
+/// The folder (inside the course's own) for files that are hidden in
+/// Files but linked from the course's pages.
+const HIDDEN_BUT_LINKED: &str = "Linked from pages (hidden in Files)";
+
 impl CourseFiles {
     async fn load(canvas: &Canvas, course: &Course) -> Result<CourseFiles, anyhow::Error> {
-        let (folders, files) = with_spinner("Getting the course's files", async {
-            futures::try_join!(
+        let (folders, files, sources) = with_spinner("Getting the course's files", async {
+            futures::join!(
                 canvas.get_all::<Folder>(format!("/api/v1/courses/{}/folders", course.id)),
                 canvas.get_all::<File>(format!("/api/v1/courses/{}/files", course.id)),
+                crate::linked::sources(canvas, course),
             )
         })
-        .await
-        .context("Couldn't get the course's files (its Files page may be turned off)")?;
+        .await;
+
+        // Canvas' list leaves files out: all of them when the course's
+        // Files tab is turned off (403), and files hidden in Files. Both
+        // still open through the course's links (modules, pages such as a
+        // schedule, syllabus, assignments), as on the web: add those, in
+        // folders named after where they're linked from.
+        let (mut folders, mut files, files_tab) = match files {
+            Ok(files) => {
+                let folders = folders.context("Couldn't get the course's folders")?;
+                (folders, files, true)
+            }
+            Err(e) if sources.is_empty() => {
+                return Err(
+                    e.context("Couldn't get the course's files (its Files page may be turned off)")
+                )
+            }
+            // No Files tab: a made-up top folder, named after the course.
+            Err(_) => (
+                vec![made_up_folder(u64::MAX, &course.name, None)],
+                Vec::new(),
+                false,
+            ),
+        };
 
         let root = folders
             .iter()
             .find(|f| f.parent_folder_id.is_none())
             .map(|f| f.id)
             .ok_or_else(|| anyhow!("This course has no Files"))?;
+
+        let added =
+            add_linked_files(canvas, &sources, root, files_tab, &mut folders, &mut files).await;
+        if !files_tab {
+            if added == 0 {
+                return Err(anyhow!(
+                    "Couldn't get the course's files: its Files page is turned off, \
+                     and none of the files linked in the course open"
+                ));
+            }
+            ui::say(format!(
+                "Canvas won't list this course's files (its Files page is turned off): \
+                 showing the {} files its modules and pages link to",
+                added
+            ));
+        } else if added > 0 {
+            ui::say(format!(
+                "{} file{} hidden in Files but linked from the course's pages: in \"{}\"",
+                added,
+                if added == 1 { "" } else { "s" },
+                HIDDEN_BUT_LINKED
+            ));
+        }
 
         let mut subfolders: HashMap<u64, Vec<u64>> = HashMap::new();
         for folder in &folders {
@@ -115,6 +165,89 @@ impl CourseFiles {
         path.reverse();
         path
     }
+}
+
+/// A folder that isn't Canvas' own (IDs counted down from the top, far
+/// from Canvas' IDs).
+fn made_up_folder(id: u64, name: &str, parent: Option<u64>) -> Folder {
+    Folder {
+        id,
+        name: name.to_owned(),
+        parent_folder_id: parent,
+        locked_for_user: false,
+        hidden_for_user: false,
+    }
+}
+
+/// Look up the linked files that aren't in `files` yet (one request each)
+/// and add them, each in a folder named after where it's linked from:
+/// right under `root` when there's no Files tab (`files_tab` false),
+/// otherwise inside one folder HIDDEN_BUT_LINKED. Files you may not see
+/// are left out. Returns how many were added.
+async fn add_linked_files(
+    canvas: &Canvas,
+    sources: &[crate::linked::Source],
+    root: u64,
+    files_tab: bool,
+    folders: &mut Vec<Folder>,
+    files: &mut Vec<File>,
+) -> usize {
+    let listed: std::collections::HashSet<u64> = files.iter().map(|f| f.id).collect();
+    let wanted: Vec<(usize, crate::linked::FileRef)> = sources
+        .iter()
+        .enumerate()
+        .flat_map(|(i, s)| s.files.iter().map(move |f| (i, *f)))
+        .filter(|(_, f)| !listed.contains(&f.file))
+        .collect();
+    if wanted.is_empty() {
+        return 0;
+    }
+    let found: Vec<(usize, Result<File, anyhow::Error>)> = with_spinner(
+        format!("Looking up {} linked files", wanted.len()),
+        futures::stream::iter(wanted.into_iter().map(|(i, f)| async move {
+            let path = format!("/api/v1/courses/{}/files/{}", f.course, f.file);
+            (i, canvas.get::<File>(path).await)
+        }))
+        .buffered(8)
+        .collect(),
+    )
+    .await;
+
+    let mut next_id = u64::MAX - 1;
+    let mut new_folder = |folders: &mut Vec<Folder>, name: &str, parent: u64| {
+        let id = next_id;
+        next_id -= 1;
+        folders.push(made_up_folder(id, name, Some(parent)));
+        id
+    };
+    let mut parent = (!files_tab).then_some(root);
+    let mut folder_of: HashMap<usize, u64> = HashMap::new();
+    let mut added = 0;
+    for (i, file) in found {
+        let mut file = match file {
+            Ok(file) => file,
+            Err(e) => {
+                log::debug!("Skipping a linked file: {:#}", e);
+                continue;
+            }
+        };
+        let parent = match parent {
+            Some(parent) => parent,
+            None => *parent.insert(new_folder(folders, HIDDEN_BUT_LINKED, root)),
+        };
+        let folder = match folder_of.get(&i) {
+            Some(folder) => *folder,
+            None => {
+                let folder = new_folder(folders, &sources[i].title, parent);
+                folder_of.insert(i, folder);
+                folder
+            }
+        };
+        file.folder_id = Some(folder);
+        files.push(file);
+        added += 1;
+    }
+    added
 }
 
 impl Tree for CourseFiles {

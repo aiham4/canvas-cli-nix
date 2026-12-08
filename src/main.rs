@@ -11,7 +11,9 @@ pub mod download;
 pub mod grades;
 pub mod groups;
 pub mod home;
+pub mod linked;
 pub mod modules;
+pub mod pages;
 pub mod people;
 pub mod settings;
 pub mod submit;
@@ -107,6 +109,8 @@ enum Action {
     Discussions(discussions::DiscussionsCommand),
     People(people::PeopleCommand),
     Groups(groups::GroupsCommand),
+    Modules(modules::ModulesCommand),
+    Pages(pages::PagesCommand),
 
     /// Generate shell completions
     Completions {
@@ -175,6 +179,8 @@ async fn main() -> Result<(), anyhow::Error> {
         Some(Action::Discussions(command)) => command.action(&cfg).await,
         Some(Action::People(command)) => command.action(&cfg).await,
         Some(Action::Groups(command)) => command.action(&cfg).await,
+        Some(Action::Modules(command)) => command.action(&cfg).await,
+        Some(Action::Pages(command)) => command.action(&cfg).await,
         Some(Action::Auth(_) | Action::Completions { .. }) => unreachable!(),
     };
     match result {
@@ -418,7 +424,8 @@ mod menu {
         Assignments,
         Grades,
         Announcements,
-        Discussions,
+        Modules,
+        Pages,
         People,
         /// A page of the course only the browser shows: (address, name).
         Web(String, String),
@@ -463,43 +470,17 @@ mod menu {
         } else {
             "Announcements".to_owned()
         };
-        let mut entries = Vec::new();
-        if has("modules") {
-            entries.push((Item::Modules, "Modules".to_owned()));
-        }
-        entries.push((Item::Files, "Files".to_owned()));
-        entries.push((Item::Assignments, "Assignments".to_owned()));
-        if has("grades") {
-            entries.push((Item::Grades, "Grades".to_owned()));
-        }
-        entries.push((Item::Announcements, announcements));
-        if has("discussions") {
-            entries.push((Item::Discussions, "Discussions".to_owned()));
-        }
-        entries.push((Item::People, "People and groups".to_owned()));
-        for tab in tabs.unwrap_or_default() {
-            let Some(url) = tab.html_url.clone().filter(|u| !u.is_empty()) else {
-                continue;
-            };
-            if OWN_PAGES.contains(&tab.id.as_str()) {
-                continue;
-            }
-            // Not to be confused with canvas-cli's Settings.
-            let name = if tab.id == "settings" {
-                "Course settings".to_owned()
-            } else {
-                tab.label.clone()
-            };
-            let mut label = format!("{} {}", name, "↗".dimmed());
-            if tab.hidden {
-                label.push_str(&format!(" {}", "(hidden from students)".dimmed()));
-            }
-            entries.push((Item::Web(url, name), label));
-        }
-        entries.push((Item::Courses, "Other courses".to_owned()));
-        entries.push((Item::Settings, "Settings".to_owned()));
-        entries.push((Item::Quit, "Quit".to_owned()));
-        entries
+        vec![
+            (Item::Files, "Files".to_owned()),
+            (Item::Assignments, "Assignments".to_owned()),
+            (Item::Announcements, announcements),
+            (Item::Modules, "Modules".to_owned()),
+            (Item::Pages, "Pages".to_owned()),
+            (Item::People, "People and groups".to_owned()),
+            (Item::Courses, "Other courses".to_owned()),
+            (Item::Settings, "Settings".to_owned()),
+            (Item::Quit, "Quit".to_owned()),
+        ]
     }
 
     /// A course's menu, until you leave it.
@@ -585,6 +566,8 @@ mod menu {
                     }
                     result
                 }
+                Item::Modules => modules::run(&canvas, &course).await,
+                Item::Pages => pages::run(&canvas, &course, false).await,
                 Item::People => people_and_groups(&canvas, &course).await,
                 Item::Courses => return Ok(Next::Courses),
                 Item::Settings => return Ok(Next::Settings),

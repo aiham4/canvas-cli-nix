@@ -3,7 +3,7 @@
 Use Canvas LMS from the terminal: sign in once with your browser, then
 pick a course and browse, open and download its files, see your
 assignments, grades and Turnitin reports, submit, read announcements,
-see who's in it and manage your groups.
+modules and pages, see who's in it and manage your groups.
 
 ```sh
 canvas-cli auth --browser         # sign in (once), see "Log in" below
@@ -28,17 +28,24 @@ NixOS, with these changes:
   many announcements are new in each (counted in the background, so you
   never wait for them), your school's announcements in a box above, and
   mark-all-as-read one key away. Pick a course for its Files,
-  Assignments, Announcements, and People and groups.
+  Assignments, Announcements, Modules, Pages, and People and groups.
 - **Files with their folders.** Browse a course's folders, select files
   and whole folders, and download them in the same folders or all in one.
   Or just open a file for a look: it's a temporary copy, deleted when you
-  close it.
+  close it. Files that Canvas leaves out of the list (hidden in Files,
+  or the Files tab turned off) but that the course links to from its
+  modules, pages (a schedule, say), syllabus or assignments are there
+  too.
 - **Assignments and Turnitin.** Due dates, what you handed in, your
   grades, and your Turnitin similarity scores, with the full report one
   key away (in your browser, already signed in).
 - **Announcements, People and Groups**, new: read announcements (and
   their attachments), see who's in a course, and join, switch, leave,
   start, rename and fill groups.
+- **Modules and Pages**, new: a course's modules in order (pages read as
+  text, files opened or downloaded, the rest in your browser), or all of
+  it printed at once; download every file in the modules in one go,
+  which also works when the course's Files tab is turned off.
 
 The source is in this repository (`src/`); Nix builds it on your machine,
 nothing is pre-built.
@@ -220,7 +227,8 @@ New announcements checked 4 minutes ago
 Keys: `↑` `↓` (or `j` `k`), `enter` to open, `q` or `esc` to quit.
 
 Opening a course gives its menu: **Files**, **Assignments**,
-**Announcements** (with `● n new`), **People and groups**, and **Other
+**Announcements** (with `● n new`), **Modules**, **Pages**, **People and
+groups**, and **Other
 courses** (back to the courses page, as is `esc`), **Settings**, **Quit**.
 
 canvas-cli takes over the terminal while you use it (like `less` or
@@ -233,7 +241,21 @@ scroll with `↑` `↓`, PgUp/PgDn (or `space`/`b`) and Home/End; `esc`, `q`
 or `enter` go back.
 
 - **Files: browse and download.** A full-screen browser of the course's
-  Files:
+  Files, plus the files Canvas leaves out of that list but the course
+  links to: from its modules, its pages (a schedule page with the
+  slides, say; with the Pages tab off, the pages in its modules and the
+  front page), the syllabus and the assignments' descriptions. Only
+  links count, not pictures shown in a page. Canvas leaves files out:
+  - **hidden in Files** ("only available with a link"): they're in an
+    extra folder, "Linked from pages (hidden in Files)", with a folder
+    for each place they're linked from;
+  - **all of them**, when the course turns its Files tab off: then the
+    top shows a folder for each place that links files (a module, a
+    page, "Syllabus", an assignment).
+
+  Each file shows up once, where it's linked first (modules first).
+  Looking through all that takes a moment longer when the course has
+  many pages.
 
   | Key | |
   |---|---|
@@ -289,6 +311,14 @@ or `enter` go back.
   as read** at the top when some are. Opening one shows
   it as a page, marks it read, and offers to open its attachments (a
   temporary copy, as above) or download them into the current folder.
+- **Modules.** The course's modules (the way the course is laid out on
+  its Modules page), then the items in one. A page opens as text (tables
+  as `a │ b` rows), a file can be opened (temporary copy, as above) or
+  downloaded into the current folder, anything else (assignments,
+  quizzes, links) asks to open it in your browser.
+- **Pages.** The course's pages (the front page first, then by title),
+  each opened as text. Some courses turn the Pages tab off; their pages
+  can still be read through Modules.
 - **People and groups**, then:
   - **Everyone in the course**, teachers first; type to search, enter for
     details (role, section, email if Canvas shows it).
@@ -303,6 +333,18 @@ or `enter` go back.
 `esc` goes back a step; `esc` in the course menu goes back to your
 courses. (`canvas-cli submit` still submits straight from the command
 line.)
+
+Modules and pages also work straight from the command line (`-c <id>`:
+the course; without it you pick one):
+
+| Command | Does |
+|---|---|
+| `canvas-cli modules --list` | print all modules and their items (through your pager when it's long) |
+| `canvas-cli modules --list --pages` | the same, with the text of every page in them |
+| `-m <name>` (with `--list` or `-d`) | only modules whose name contains `<name>` (any case) |
+| `canvas-cli modules -d <folder>` | download every file in the modules into `<folder>/<module>/` (files already there with the same size are skipped) |
+| `canvas-cli pages --list` | print the course's pages with their addresses |
+| `canvas-cli pages <page>` | print one page: its address (what follows `/pages/` in its link) or part of its title |
 
 ### Settings
 
@@ -388,8 +430,10 @@ New files must be `git add`ed before `nix build`/`nix run .` see them
   - `preview.rs`: opening a temporary copy of a file in its app, and
     noticing when it's closed; opening web pages.
   - `download.rs`, `assignments.rs` (with Turnitin), `submit.rs`,
-    `announcements.rs`, `people.rs`, `groups.rs`: the parts of the menu /
-    the commands.
+    `announcements.rs`, `modules.rs`, `pages.rs`, `people.rs`,
+    `groups.rs`: the parts of the menu / the commands.
+  - `linked.rs`: the files a course links to (modules, pages, syllabus,
+    assignments), for `download`.
 - `Cargo.toml`, `Cargo.lock`: Rust package and exact dependency versions.
 - `package.nix`: the Nix build (nixpkgs' OpenSSL instead of a bundled
   copy, tab completion).
