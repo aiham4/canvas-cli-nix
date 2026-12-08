@@ -9,6 +9,7 @@ pub mod auth;
 pub mod download;
 pub mod groups;
 pub mod home;
+pub mod linked;
 pub mod modules;
 pub mod pages;
 pub mod people;

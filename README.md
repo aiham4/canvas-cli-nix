@@ -32,7 +32,10 @@ NixOS, with these changes:
 - **Files with their folders.** Browse a course's folders, select files
   and whole folders, and download them in the same folders or all in one.
   Or just open a file for a look: it's a temporary copy, deleted when you
-  close it.
+  close it. Files that Canvas leaves out of the list (hidden in Files,
+  or the Files tab turned off) but that the course links to from its
+  modules, pages (a schedule, say), syllabus or assignments are there
+  too.
 - **Assignments and Turnitin.** Due dates, what you handed in, your
   grades, and your Turnitin similarity scores, with the full report one
   key away (in your browser, already signed in).
@@ -238,9 +241,21 @@ scroll with `↑` `↓`, PgUp/PgDn (or `space`/`b`) and Home/End; `esc`, `q`
 or `enter` go back.
 
 - **Files: browse and download.** A full-screen browser of the course's
-  Files. (Some courses turn their Files tab off; Canvas then won't list
-  the files, so canvas-cli shows the ones the course's modules link to,
-  without folders.)
+  Files, plus the files Canvas leaves out of that list but the course
+  links to: from its modules, its pages (a schedule page with the
+  slides, say; with the Pages tab off, the pages in its modules and the
+  front page), the syllabus and the assignments' descriptions. Only
+  links count, not pictures shown in a page. Canvas leaves files out:
+  - **hidden in Files** ("only available with a link"): they're in an
+    extra folder, "Linked from pages (hidden in Files)", with a folder
+    for each place they're linked from;
+  - **all of them**, when the course turns its Files tab off: then the
+    top shows a folder for each place that links files (a module, a
+    page, "Syllabus", an assignment).
+
+  Each file shows up once, where it's linked first (modules first).
+  Looking through all that takes a moment longer when the course has
+  many pages.
 
   | Key | |
   |---|---|
@@ -417,6 +432,8 @@ New files must be `git add`ed before `nix build`/`nix run .` see them
   - `download.rs`, `assignments.rs` (with Turnitin), `submit.rs`,
     `announcements.rs`, `modules.rs`, `pages.rs`, `people.rs`,
     `groups.rs`: the parts of the menu / the commands.
+  - `linked.rs`: the files a course links to (modules, pages, syllabus,
+    assignments), for `download`.
 - `Cargo.toml`, `Cargo.lock`: Rust package and exact dependency versions.
 - `package.nix`: the Nix build (nixpkgs' OpenSSL instead of a bundled
   copy, tab completion).

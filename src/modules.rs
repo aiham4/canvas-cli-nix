@@ -209,20 +209,28 @@ impl ModulesCommand {
 }
 
 /// The course's modules with all their items (only those matching
-/// `filter`, if given).
+/// `filter`, if given), with a spinner.
 async fn load(
     canvas: &Canvas,
     course: &Course,
     filter: Option<&str>,
 ) -> Result<Vec<Module>, anyhow::Error> {
-    let mut modules = with_spinner(
-        "Getting the modules",
-        canvas.get_all::<Module>(format!(
+    with_spinner("Getting the modules", load_quietly(canvas, course, filter)).await
+}
+
+/// `load` without a spinner (for running next to other requests, which
+/// show their own).
+async fn load_quietly(
+    canvas: &Canvas,
+    course: &Course,
+    filter: Option<&str>,
+) -> Result<Vec<Module>, anyhow::Error> {
+    let mut modules = canvas
+        .get_all::<Module>(format!(
             "/api/v1/courses/{}/modules?include[]=items&include[]=content_details",
             course.id
-        )),
-    )
-    .await?;
+        ))
+        .await?;
     if let Some(filter) = filter {
         let filter = filter.to_lowercase();
         modules.retain(|m| m.name().to_lowercase().contains(&filter));
@@ -231,16 +239,13 @@ async fn load(
     let missing: Vec<usize> = (0..modules.len())
         .filter(|&i| modules[i].items.is_none() && modules[i].items_url.is_some())
         .collect();
-    let fetched = with_spinner(
-        "Getting the modules' items",
-        futures::future::join_all(missing.iter().map(|&i| {
-            let url = format!(
-                "{}?include[]=content_details",
-                modules[i].items_url.as_deref().unwrap_or_default()
-            );
-            async move { canvas.get_all::<ModuleItem>(url).await }
-        })),
-    )
+    let fetched = futures::future::join_all(missing.iter().map(|&i| {
+        let url = format!(
+            "{}?include[]=content_details",
+            modules[i].items_url.as_deref().unwrap_or_default()
+        );
+        async move { canvas.get_all::<ModuleItem>(url).await }
+    }))
     .await;
     for (i, items) in missing.into_iter().zip(fetched) {
         modules[i].items = Some(items?);
@@ -248,18 +253,40 @@ async fn load(
     Ok(modules)
 }
 
-/// The IDs of the files the course's modules link to, each once, in the
-/// modules' order. Those can be downloaded even when the course's Files
-/// tab is turned off (then Canvas refuses to list the course's files).
-pub(crate) async fn file_ids(canvas: &Canvas, course: &Course) -> Result<Vec<u64>, anyhow::Error> {
-    let modules = load(canvas, course, None).await?;
-    let mut seen = std::collections::HashSet::new();
+/// What one module links to: its files and its pages.
+pub(crate) struct ModuleLinks {
+    pub name: String,
+    /// File IDs (files of this course).
+    pub files: Vec<u64>,
+    /// Page addresses (what follows /pages/), not locked ones.
+    pub pages: Vec<String>,
+}
+
+/// What the course's modules link to, module by module (no spinner).
+/// Their files can be downloaded even when the course's Files tab is
+/// turned off (then Canvas refuses to list the course's files).
+pub(crate) async fn links(
+    canvas: &Canvas,
+    course: &Course,
+) -> Result<Vec<ModuleLinks>, anyhow::Error> {
+    let modules = load_quietly(canvas, course, None).await?;
     Ok(modules
         .iter()
-        .flat_map(|m| m.items())
-        .filter(|i| i.kind == "File")
-        .filter_map(|i| i.content_id)
-        .filter(|id| seen.insert(*id))
+        .map(|m| ModuleLinks {
+            name: m.name().to_owned(),
+            files: m
+                .items()
+                .iter()
+                .filter(|i| i.kind == "File")
+                .filter_map(|i| i.content_id)
+                .collect(),
+            pages: m
+                .items()
+                .iter()
+                .filter(|i| i.kind == "Page" && !i.locked())
+                .filter_map(|i| i.page_url.clone())
+                .collect(),
+        })
         .collect())
 }
 
@@ -321,7 +348,12 @@ async fn download_all(
                 }
                 Ok((path, false)) => {
                     had += 1;
-                    println!("{} {} {}", "=".dimmed(), path.display(), "(already there)".dimmed());
+                    println!(
+                        "{} {} {}",
+                        "=".dimmed(),
+                        path.display(),
+                        "(already there)".dimmed()
+                    );
                 }
                 Err(e) => {
                     failed += 1;
@@ -458,8 +490,8 @@ async fn open_item(
                 .page_url
                 .as_deref()
                 .ok_or_else(|| anyhow!("Canvas gave no address for this page"))?;
-            let page = with_spinner("Getting the page", pages::fetch(canvas, course.id, address))
-                .await?;
+            let page =
+                with_spinner("Getting the page", pages::fetch(canvas, course.id, address)).await?;
             let (meta, body) = page.parts();
             ui::view(&crumbs, page.title(), &meta, &body)
         }
@@ -529,7 +561,10 @@ mod tests {
         let items = modules[0].items();
         assert_eq!(items[0].detail().as_deref(), Some("page peer-review-tasks"));
         assert_eq!(items[1].detail().as_deref(), Some("file 77"));
-        assert_eq!(items[2].web_address(), Some("https://quantum-internet.team"));
+        assert_eq!(
+            items[2].web_address(),
+            Some("https://quantum-internet.team")
+        );
         assert!(items[3].detail().unwrap().starts_with("due "));
     }
 }

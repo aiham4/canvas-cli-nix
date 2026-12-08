@@ -106,7 +106,11 @@ impl Display for Row {
         let page = &self.0;
         let date = page
             .updated_at
-            .map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d").to_string())
+            .map(|d| {
+                d.with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d")
+                    .to_string()
+            })
             .unwrap_or_else(|| "          ".to_owned());
         write!(
             f,
@@ -152,10 +156,7 @@ impl PagesCommand {
 async fn list_pages(canvas: &Canvas, course: &Course) -> Result<Vec<PageInfo>, anyhow::Error> {
     let mut pages = with_spinner(
         "Getting the pages",
-        canvas.get_all::<PageInfo>(format!(
-            "/api/v1/courses/{}/pages?sort=title",
-            course.id
-        )),
+        canvas.get_all::<PageInfo>(format!("/api/v1/courses/{}/pages?sort=title", course.id)),
     )
     .await
     .map_err(|e| {
@@ -167,7 +168,12 @@ async fn list_pages(canvas: &Canvas, course: &Course) -> Result<Vec<PageInfo>, a
         )
     })?;
     // The front page first, then by title.
-    pages.sort_by_key(|p| (!p.front_page, p.title.clone().unwrap_or_default().to_lowercase()));
+    pages.sort_by_key(|p| {
+        (
+            !p.front_page,
+            p.title.clone().unwrap_or_default().to_lowercase(),
+        )
+    });
     Ok(pages)
 }
 
