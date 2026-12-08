@@ -2,9 +2,9 @@
 //! which also has your account: who's signed in, sign in again, sign out.
 
 use crate::{auth, save_config, Config};
+use canvas_cli::ui::{Confirm, Select};
 use canvas_cli::{ui, with_spinner};
 use colored::Colorize;
-use inquire::{Confirm, Select};
 use serde_derive::{Deserialize, Serialize};
 
 /// How downloads are laid out.
@@ -136,7 +136,9 @@ fn external_token() -> Option<&'static str> {
 }
 
 pub async fn page(saved: &mut Config) -> Result<Outcome, anyhow::Error> {
+    let _web = ui::web("/profile/settings");
     let mut cursor = 0;
+
     loop {
         let s = saved.settings.clone();
         let account = match (&saved.url, external_token()) {

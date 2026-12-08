@@ -211,6 +211,8 @@ pub fn open_and_wait(crumbs: &[&str], copy: &TempCopy) -> Result<String, anyhow:
     let mut first_seen: Option<Instant> = None;
     let mut last_seen: Option<Instant> = None;
     let mut cant_tell = false;
+    // From Ctrl+B (open the page in the browser): how it went.
+    let mut note: Option<String> = None;
     loop {
         if !opener_done {
             if let Some(status) = opener_process.try_wait()? {
@@ -273,11 +275,16 @@ pub fn open_and_wait(crumbs: &[&str], copy: &TempCopy) -> Result<String, anyhow:
             Print("\r\n"),
             Print(fit(&copy.path.display().to_string(), width).dim())
         )?;
+        if let Some(note) = &note {
+            queue!(out, Print("\r\n\r\n"), Print(fit(note, width).yellow()))?;
+        }
         out.flush()?;
 
         if event::poll(Duration::from_millis(400))? {
             if let Event::Key(key) = event::read()? {
-                if key.kind != KeyEventKind::Release {
+                if ui::is_browser_key(&key) && key.kind != KeyEventKind::Release {
+                    note = Some(ui::open_web_page());
+                } else if key.kind != KeyEventKind::Release {
                     return Ok(format!(
                         "Done with {} (the temporary copy is deleted)",
                         name

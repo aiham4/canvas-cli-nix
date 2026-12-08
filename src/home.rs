@@ -312,8 +312,10 @@ impl Home {
             drawn = None;
             message = None;
             if key.modifiers.contains(KeyModifiers::CONTROL) {
-                if key.code == KeyCode::Char('c') {
-                    return Ok(Choice::Quit);
+                match key.code {
+                    KeyCode::Char('c') => return Ok(Choice::Quit),
+                    KeyCode::Char('b') => message = Some(ui::open_web_page()),
+                    _ => {}
                 }
                 continue;
             }
@@ -526,7 +528,8 @@ impl Home {
         if settings.school_announcements {
             keys.push_str("  g school");
         }
-        keys.push_str("  s settings  q quit");
+        keys.push_str("  s settings  ctrl+b browser  q quit");
+
         queue!(
             out,
             terminal::Clear(ClearType::FromCursorDown),

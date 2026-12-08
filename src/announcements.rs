@@ -1,12 +1,10 @@
-use std::{fmt::Display, io::Write, path::PathBuf};
+use std::{fmt::Display, io::Write};
 
 use crate::Config;
 use anyhow::anyhow;
-use canvas_cli::{
-    html_to_text, preview, safe_file_name, ui, with_spinner, Canvas, Course, DateTime,
-};
+use canvas_cli::ui::Select;
+use canvas_cli::{html_to_text, preview, ui, with_spinner, Canvas, Course, DateTime};
 use colored::Colorize;
-use inquire::Select;
 use serde_derive::Deserialize;
 
 #[derive(Deserialize, Debug, Clone)]
@@ -136,6 +134,7 @@ pub async fn run(canvas: &Canvas, course: &Course, list: bool) -> Result<(), any
     } else {
         Some(ui::Session::start()?)
     };
+    let _web = ui::web(format!("/courses/{}/announcements", course.id));
     ui::page(&[&course.name, "Announcements"]);
     let mut topics = with_spinner(
         "Getting the announcements",
@@ -209,6 +208,10 @@ pub async fn run(canvas: &Canvas, course: &Course, list: bool) -> Result<(), any
             .position(|r| std::ptr::eq(r, choice))
             .unwrap_or(0);
         let topic = rows[cursor].0.clone();
+        let _web =
+            ui::web(topic.html_url.clone().unwrap_or_else(|| {
+                format!("/courses/{}/discussion_topics/{}", course.id, topic.id)
+            }));
         let crumbs = [course.name.as_str(), "Announcements", topic.title()];
         let (meta, body) = parts(&topic);
         ui::view(&crumbs, topic.title(), &meta, &body)?;
@@ -349,45 +352,17 @@ async fn attachments_menu(
                 None => Err(anyhow!("Canvas gives no download link for it")),
             }
         } else {
-            download(canvas, attachment)
-                .await
-                .map(|path| format!("Saved {}", path.display()))
+            match attachment.url.as_deref().filter(|u| !u.is_empty()) {
+                Some(url) => canvas_cli::save_file(canvas, url, &attachment_name(attachment))
+                    .await
+                    .map(|path| format!("Saved {}", path.display())),
+                None => Err(anyhow!("Canvas gives no download link for it")),
+            }
         };
+
         match result {
             Ok(message) => ui::say(format!("✓ {}", message)),
             Err(e) => ui::say(format!("{} {:#}", "✗".red(), e)),
         }
     }
-}
-
-/// Save an attachment in the current folder (not over an existing file).
-async fn download(canvas: &Canvas, attachment: &Attachment) -> Result<PathBuf, anyhow::Error> {
-    let url = attachment
-        .url
-        .as_deref()
-        .filter(|u| !u.is_empty())
-        .ok_or_else(|| anyhow!("Canvas gives no download link for it"))?;
-    let name = safe_file_name(&attachment_name(attachment));
-    let mut path = PathBuf::from(&name);
-    let mut n = 1;
-    while path.exists() {
-        let p = std::path::Path::new(&name);
-        let stem = p.file_stem().unwrap_or_default().to_string_lossy();
-        path = match p.extension() {
-            Some(ext) => PathBuf::from(format!("{} ({}).{}", stem, n, ext.to_string_lossy())),
-            None => PathBuf::from(format!("{} ({})", stem, n)),
-        };
-        n += 1;
-    }
-    let bytes = with_spinner(format!("Downloading {}", name), async {
-        canvas
-            .send(canvas.download_request(url)?)
-            .await?
-            .bytes()
-            .await
-            .map_err(anyhow::Error::from)
-    })
-    .await?;
-    std::fs::write(&path, &bytes)?;
-    Ok(path)
 }

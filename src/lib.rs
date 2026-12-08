@@ -1,6 +1,5 @@
 use anyhow::{anyhow, Context};
 use colored::Colorize;
-use inquire::Select;
 use reqwest::{Client, RequestBuilder, Response};
 use serde::de::DeserializeOwned;
 use serde_derive::Deserialize;
@@ -8,7 +7,10 @@ use std::{collections::HashMap, fmt::Display};
 
 pub mod browse;
 pub mod preview;
+pub mod prompt;
 pub mod ui;
+
+use ui::Select;
 
 pub type DateTime = chrono::DateTime<chrono::Utc>;
 
@@ -67,10 +69,27 @@ impl Canvas {
             .user_agent(user_agent())
             .default_headers(std::iter::once((reqwest::header::AUTHORIZATION, auth)).collect())
             .build()?;
-        Ok(Canvas {
+        let canvas = Canvas {
             base_url: base_url.trim_end_matches('/').to_owned(),
             client,
-        })
+        };
+        // Ctrl+B (open the page in the browser) signs in with the newest.
+        ui::set_canvas(&canvas);
+        Ok(canvas)
+    }
+
+    /// Whether `url` (an address or a path) is on this Canvas.
+    pub fn is_own(&self, url: &str) -> bool {
+        let host = |u: &str| {
+            url::Url::parse(u).ok().map(|u| {
+                (
+                    u.scheme().to_owned(),
+                    u.host_str().map(str::to_owned),
+                    u.port(),
+                )
+            })
+        };
+        host(&self.url(url)) == host(&self.base_url)
     }
 
     /// The underlying HTTP client (sends the token). reqwest drops the
@@ -219,6 +238,10 @@ impl Canvas {
             session_url: String,
         }
         let target = self.url(path);
+        // Another website: signing in to Canvas is no use there.
+        if !self.is_own(&target) {
+            return target;
+        }
         let Ok(mut address) = url::Url::parse(&self.url("/api/v1/login/session_token")) else {
             return target;
         };
@@ -310,6 +333,78 @@ fn collect_messages(json: &serde_json::Value, out: &mut Vec<String>) {
         }
         serde_json::Value::Array(items) => items.iter().for_each(|v| collect_messages(v, out)),
         _ => {}
+    }
+}
+
+/// Open a Canvas page (a path like "/courses/1", or an address) in the
+/// default browser, signed in if Canvas allows.
+pub async fn open_in_browser(canvas: &Canvas, path: &str) -> Result<(), anyhow::Error> {
+    let url = with_spinner("Opening your browser", canvas.web_url(path)).await;
+    preview::open_url(&url)
+}
+
+/// Download a Canvas file (its download address) into the current
+/// folder as `name`, next to (not over) a file that's already there.
+/// Returns where it went.
+pub async fn save_file(
+    canvas: &Canvas,
+    url: &str,
+    name: &str,
+) -> Result<std::path::PathBuf, anyhow::Error> {
+    use std::path::{Path, PathBuf};
+    let name = safe_file_name(name);
+    let mut path = PathBuf::from(&name);
+    let mut n = 1;
+    while path.exists() {
+        let p = Path::new(&name);
+        let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+        path = match p.extension() {
+            Some(ext) => PathBuf::from(format!("{} ({}).{}", stem, n, ext.to_string_lossy())),
+            None => PathBuf::from(format!("{} ({})", stem, n)),
+        };
+        n += 1;
+    }
+    let bytes = with_spinner(format!("Downloading {}", name), async {
+        canvas
+            .send(canvas.download_request(url)?)
+            .await?
+            .bytes()
+            .await
+            .map_err(anyhow::Error::from)
+    })
+    .await?;
+    std::fs::write(&path, &bytes).with_context(|| format!("Can't write {}", path.display()))?;
+    Ok(path)
+}
+
+/// Plain text (what you typed) as HTML for Canvas: paragraphs at blank
+/// lines, line breaks kept, < > & made safe.
+pub fn text_to_html(text: &str) -> String {
+    let escape = |s: &str| {
+        s.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    let text = text.replace("\r\n", "\n");
+    text.split("\n\n")
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            format!(
+                "<p>{}</p>",
+                p.lines().map(escape).collect::<Vec<_>>().join("<br>")
+            )
+        })
+        .collect()
+}
+
+/// A list entry that knows its place in the list (labels can repeat).
+pub struct Numbered<T>(pub usize, pub T);
+
+impl<T: Display> Display for Numbered<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.1.fmt(f)
     }
 }
 
@@ -828,6 +923,7 @@ impl Course {
 
     /// Pick from all courses (old ones too). Esc: OperationCanceled.
     pub async fn pick_any(canvas: &Canvas, current: &[Course]) -> Result<Course, anyhow::Error> {
+        let _web = ui::web("/courses");
         ui::page(&["Courses", "Other courses"]);
         let courses =
             with_spinner("Getting all your courses", Course::all(canvas, current)).await?;
@@ -865,6 +961,7 @@ impl Course {
             return Ok(course);
         }
 
+        let _web = ui::web("/courses");
         let current = with_spinner("Getting your courses", Course::current(canvas)).await?;
         if current.is_empty() {
             return Course::pick_any(canvas, &current).await;
@@ -971,6 +1068,23 @@ mod tests {
             &mut out,
         );
         assert_eq!(out, vec!["Group is full", "too long"]);
+    }
+
+    #[test]
+    fn text_becomes_html() {
+        assert_eq!(
+            text_to_html("Hi <all> & you,\nline two\n\n\nNew paragraph\n"),
+            "<p>Hi &lt;all&gt; &amp; you,<br>line two</p><p>New paragraph</p>"
+        );
+    }
+
+    #[test]
+    fn own_addresses() {
+        let canvas = Canvas::new("https://canvas.example.edu", "x").unwrap();
+        assert!(canvas.is_own("/courses/1"));
+        assert!(canvas.is_own("https://canvas.example.edu/courses/1"));
+        assert!(!canvas.is_own("https://example.com/resource"));
+        assert!(!canvas.is_own("http://canvas.example.edu/courses/1"));
     }
 
     #[test]

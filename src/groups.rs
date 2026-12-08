@@ -7,9 +7,9 @@ use std::{collections::HashMap, fmt::Display};
 
 use crate::{people, Config};
 use anyhow::anyhow;
+use canvas_cli::ui::{Confirm, MultiSelect, Select, Text};
 use canvas_cli::{ui, with_spinner, Canvas, Course};
 use colored::Colorize;
-use inquire::{Confirm, MultiSelect, Select, Text};
 use serde_derive::Deserialize;
 
 #[derive(Deserialize, Debug, Clone)]
@@ -206,6 +206,7 @@ pub async fn run(canvas: &Canvas, course: &Course, list: bool) -> Result<(), any
     } else {
         Some(ui::Session::start()?)
     };
+    let _web = ui::web(format!("/courses/{}/groups", course.id));
     ui::page(&[&course.name, "Groups"]);
     let mut state = State::load(canvas, course).await?;
 
@@ -351,6 +352,7 @@ async fn group_menu(
 ) -> Result<bool, anyhow::Error> {
     let mine = state.is_mine(group);
     let crumbs = [course.name.as_str(), "Groups", group.name.as_str()];
+    let _web = ui::web(format!("/groups/{}", group.id));
 
     // What the group's page shows above the choices.
     let mut info = vec![format!(
@@ -546,7 +548,9 @@ async fn manage_members(
         group.name.as_str(),
         "Members",
     ];
+    let _web = ui::web(format!("/groups/{}/users", group.id));
     ui::page(&crumbs);
+
     let (current, students) = with_spinner("Getting the members and students", async {
         futures::join!(
             canvas.get_all::<Member>(format!("/api/v1/groups/{}/users", group.id)),

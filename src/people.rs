@@ -1,9 +1,9 @@
 use std::{collections::HashMap, fmt::Display};
 
 use crate::Config;
+use canvas_cli::ui::Select;
 use canvas_cli::{ui, with_spinner, Canvas, Course, DateTime};
 use colored::Colorize;
-use inquire::Select;
 use serde_derive::Deserialize;
 
 #[derive(Deserialize, Debug, Clone)]
@@ -199,6 +199,7 @@ pub async fn run(
     } else {
         Some(ui::Session::start()?)
     };
+    let _web = ui::web(format!("/courses/{}/users", course.id));
     ui::page(&[&course.name, "People"]);
     let (users, sections) = with_spinner("Getting the people in the course", async {
         futures::join!(
@@ -267,7 +268,9 @@ fn show(
     user: &User,
     sections: &HashMap<u64, String>,
 ) -> Result<(), anyhow::Error> {
+    let _web = ui::web(format!("/courses/{}/users/{}", course.id, user.id));
     let mut lines = vec![format!("Role:     {}", user.roles())];
+
     let mut user_sections: Vec<&str> = user
         .enrollments
         .iter()

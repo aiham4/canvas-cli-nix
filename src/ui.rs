@@ -3,6 +3,9 @@
 //! replaces the previous one instead of being printed below it. Results of
 //! what you did ("✓ Joined Group 2") are shown at the top of the next page,
 //! and listed again in the normal terminal when you quit.
+//!
+//! Ctrl+B, on any page: open that page in your browser, signed in. Each
+//! page says which Canvas web page it is with `web`.
 
 use crossterm::{
     cursor,
@@ -14,10 +17,99 @@ use crossterm::{
 use std::{
     io::{Stdout, Write},
     sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         Mutex,
     },
 };
+
+pub use crate::prompt::{Confirm, MultiSelect, Select, Text};
+use crate::Canvas;
+
+/// The Canvas web pages of what's on screen, innermost last, with an id
+/// each (see `WebPage`).
+static WEB: Mutex<Vec<(u64, String)>> = Mutex::new(Vec::new());
+static WEB_ID: AtomicU64 = AtomicU64::new(0);
+/// The Canvas to make signed-in links with (the newest connection).
+static CANVAS: Mutex<Option<Canvas>> = Mutex::new(None);
+
+/// While this is kept, Ctrl+B opens its page (see `web`). Pages inside it
+/// set their own; when they end (drop theirs), this one counts again.
+#[must_use = "the page counts only while this is kept"]
+pub struct WebPage(u64);
+
+impl Drop for WebPage {
+    fn drop(&mut self) {
+        WEB.lock().unwrap().retain(|(id, _)| *id != self.0);
+    }
+}
+
+/// Say which Canvas web page is on screen, for Ctrl+B: `path` is a
+/// Canvas address like "/courses/1/modules", or a full one.
+pub fn web(path: impl Into<String>) -> WebPage {
+    let id = WEB_ID.fetch_add(1, Ordering::SeqCst);
+    WEB.lock().unwrap().push((id, path.into()));
+    WebPage(id)
+}
+
+/// The Canvas web page on screen, if any.
+pub fn web_page() -> Option<String> {
+    WEB.lock().unwrap().last().map(|(_, path)| path.clone())
+}
+
+/// Use this connection for Ctrl+B's signed-in links (Canvas::new does).
+pub(crate) fn set_canvas(canvas: &Canvas) {
+    *CANVAS.lock().unwrap() = Some(canvas.clone());
+}
+
+/// ", ctrl+b browser" for help lines, when Ctrl+B can do something.
+pub fn browser_hint() -> &'static str {
+    if CANVAS.lock().unwrap().is_some() {
+        ", ctrl+b browser"
+    } else {
+        ""
+    }
+}
+
+/// Ctrl+B?
+pub fn is_browser_key(key: &event::KeyEvent) -> bool {
+    key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('b')
+}
+
+/// Open `path` (the page on screen if None; the Canvas dashboard if no
+/// page is known) in the browser, signed in. Returns a message saying how
+/// it went. For sync code running in the (multi-threaded) tokio runtime,
+/// like the prompts and full-screen pages.
+pub fn open_web_page_at(path: Option<String>) -> String {
+    let Some(canvas) = CANVAS.lock().unwrap().clone() else {
+        return "✗ Not signed in to Canvas".to_owned();
+    };
+    let path = path.or_else(web_page).unwrap_or_else(|| "/".to_owned());
+    let url = match tokio::runtime::Handle::try_current() {
+        Ok(handle) => tokio::task::block_in_place(|| handle.block_on(canvas.web_url(&path))),
+        Err(_) => canvas.url(&path),
+    };
+    match crate::preview::open_url(&url) {
+        Ok(()) => "✓ Opened this page in your browser".to_owned(),
+        Err(e) => format!("✗ {:#}", e),
+    }
+}
+
+/// Open the page on screen in the browser (see `open_web_page_at`).
+pub fn open_web_page() -> String {
+    open_web_page_at(None)
+}
+
+/// Run `f` (an editor, say) on the normal screen, out of the full-screen
+/// session for a moment.
+pub fn suspended<T>(f: impl FnOnce() -> T) -> T {
+    if !active() {
+        return f();
+    }
+    let _ = execute!(std::io::stdout(), terminal::LeaveAlternateScreen);
+    let result = f();
+    let _ = execute!(std::io::stdout(), terminal::EnterAlternateScreen);
+    result
+}
 
 /// Whether the full-screen session is on.
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -216,30 +308,41 @@ pub fn header(out: &mut Stdout, crumbs: &[&str], width: usize) -> std::io::Resul
     )
 }
 
-/// Wrap text to `width` columns, at spaces where possible.
+/// Wrap text to `width` columns, at spaces where possible. A line that
+/// starts with spaces keeps them on its continuation lines (for replies
+/// and lists).
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     let width = width.max(10);
     let mut lines = Vec::new();
     for line in text.lines() {
+        let indent = line
+            .chars()
+            .take_while(|c| *c == ' ')
+            .count()
+            .min(width / 2);
         let mut rest: Vec<char> = line.chars().collect();
         if rest.is_empty() {
             lines.push(String::new());
         }
+        let mut first = true;
         while !rest.is_empty() {
-            if rest.len() <= width {
-                lines.push(rest.iter().collect());
+            let pad = if first { 0 } else { indent };
+            let room = width - pad;
+            if rest.len() <= room {
+                lines.push(" ".repeat(pad) + &rest.iter().collect::<String>());
                 break;
             }
-            let cut = rest[..=width]
+            let cut = rest[..=room]
                 .iter()
                 .rposition(|c| *c == ' ')
-                .filter(|i| *i > 0)
-                .unwrap_or(width);
-            lines.push(rest[..cut].iter().collect::<String>().trim_end().to_owned());
+                .filter(|i| *i > 0 && rest[..*i].iter().any(|c| *c != ' '))
+                .unwrap_or(room);
+            lines.push(" ".repeat(pad) + rest[..cut].iter().collect::<String>().trim_end());
             rest = rest[cut..].to_vec();
             while rest.first() == Some(&' ') {
                 rest.remove(0);
             }
+            first = false;
         }
     }
     lines
@@ -256,6 +359,7 @@ pub fn view(
 ) -> Result<(), anyhow::Error> {
     let mut screen = RawScreen::enter()?;
     let mut top = 0usize;
+    let mut message: Option<String> = None;
     loop {
         let (width, height) = terminal::size()?;
         let (width, height) = (width as usize, height as usize);
@@ -293,17 +397,38 @@ pub fn view(
         } else {
             String::new()
         };
-        queue!(
-            out,
-            cursor::MoveTo(0, height.saturating_sub(1) as u16),
-            Print(fit(&format!("↑↓ scroll  esc back{}", position), width).dim())
-        )?;
+        queue!(out, cursor::MoveTo(0, height.saturating_sub(1) as u16))?;
+        match message.take() {
+            Some(message) => queue!(out, Print(fit(&message, width).yellow()))?,
+            None => queue!(
+                out,
+                Print(
+                    fit(
+                        &format!(
+                            "↑↓ scroll  esc back{}{}",
+                            if browser_hint().is_empty() {
+                                ""
+                            } else {
+                                "  ctrl+b browser"
+                            },
+                            position
+                        ),
+                        width
+                    )
+                    .dim()
+                )
+            )?,
+        }
         out.flush()?;
 
         let Event::Key(key) = event::read()? else {
             continue;
         };
         if key.kind == KeyEventKind::Release {
+            continue;
+        }
+        if is_browser_key(&key) {
+            message = Some(open_web_page());
             continue;
         }
         if key.modifiers.contains(KeyModifiers::CONTROL) {
@@ -342,6 +467,21 @@ mod tests {
         );
         assert_eq!(wrap("a\n\nb", 10), ["a", "", "b"]);
         assert_eq!(wrap("abcdefghijklmno", 10), ["abcdefghij", "klmno"]);
+        assert_eq!(
+            wrap("    one two three four", 12),
+            ["    one two", "    three", "    four"]
+        );
+    }
+
+    #[test]
+    fn web_pages_nest() {
+        let outer = web("/courses/1");
+        {
+            let _inner = web("/courses/1/modules");
+            assert_eq!(web_page().as_deref(), Some("/courses/1/modules"));
+        }
+        assert_eq!(web_page().as_deref(), Some("/courses/1"));
+        drop(outer);
     }
 
     #[test]

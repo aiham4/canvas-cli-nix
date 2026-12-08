@@ -45,6 +45,12 @@ pub trait Tree {
         false
     }
 
+    /// The Canvas web page of folder `dir`, for Ctrl+B (None: the page
+    /// that was on screen before).
+    fn web_page(&self, _dir: &Self::Key) -> Option<String> {
+        None
+    }
+
     /// Open a file for a look and return when done (it has the terminal
     /// meanwhile); returns a message for the status line. `crumbs` is
     /// where you are, for its header.
@@ -273,6 +279,11 @@ impl<T: Tree> Picker<'_, T> {
         if key.modifiers.contains(KeyModifiers::CONTROL) {
             return match key.code {
                 KeyCode::Char('c') => Some(Done::Interrupt),
+                KeyCode::Char('b') => {
+                    let page = self.tree.web_page(&self.current().key);
+                    self.message = Some(crate::ui::open_web_page_at(page));
+                    None
+                }
                 _ => None,
             };
         }
@@ -490,14 +501,20 @@ impl<T: Tree> Picker<'_, T> {
         };
         queue!(out, Print(status), Print("\r\n"))?;
         let help = format!(
-            "↑↓ move  space select  > into  < back  a all  d none  {}enter {}  esc cancel",
+            "↑↓ move  space select  > into  < back  a all  d none  {}enter {}  esc cancel{}",
             if self.tree.can_preview() {
                 "o open  "
             } else {
                 ""
             },
-            self.options.action
+            self.options.action,
+            if crate::ui::browser_hint().is_empty() {
+                ""
+            } else {
+                "  ctrl+b browser"
+            }
         );
+
         queue!(out, Print(fit(&help, width).dim()))?;
         out.flush()?;
         Ok(())
