@@ -111,6 +111,10 @@ pub struct AuthCommand {
     #[arg(long, value_name = "USER_AGENT")]
     /// With --browser: the Canvas Student app User-Agent to sign in as [default: "candroid/8.12.0 (300)"]
     mobile_user_agent: Option<String>,
+
+    #[arg(long, value_name = "PATH", env = "CANVAS_REDIRECT_FILE")]
+    /// With --browser --manual: watch this file for the final redirect address instead of prompting
+    redirect_file: Option<std::path::PathBuf>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -157,6 +161,7 @@ impl AuthCommand {
             manual: false,
             browser_command: std::env::var("CANVAS_BROWSER").ok(),
             mobile_user_agent: None,
+            redirect_file: std::env::var_os("CANVAS_REDIRECT_FILE").map(std::path::PathBuf::from),
         }
     }
 
@@ -199,7 +204,8 @@ impl AuthCommand {
                     }
                 }
             };
-            return browser_sign_in(&url, user_agent, opener, cfg).await;
+            return browser_sign_in(&url, user_agent, opener, self.redirect_file.as_deref(), cfg)
+                .await;
         }
 
         let access_token = match self.access_token {
@@ -334,6 +340,7 @@ async fn browser_sign_in(
     url: &str,
     user_agent: String,
     opener: Opener,
+    redirect_file: Option<&std::path::Path>,
     cfg: &mut Config,
 ) -> Result<(), anyhow::Error> {
     let typed = canvas_origin(url)?;
@@ -440,20 +447,38 @@ async fn browser_sign_in(
             println!();
             println!("  {}", auth_url);
             println!();
-            if matches!(opener, Opener::Default) && open_browser(auth_url.as_str()) {
-                println!("(Opening it in your browser. If nothing opens, copy the address above.)");
-            }
-            println!(
-                "When you're signed in, the browser goes to an address that starts with\n\
-                 {}?code=\n\
-                 Whatever that page shows, its address is what's needed.",
-                REDIRECT_URI
-            );
-            loop {
-                let answer = Text::new("Paste that whole address:").prompt()?;
-                match code_from_redirect(&answer) {
-                    Ok(code) => break code,
-                    Err(e) => println!("✗ {}", e),
+            if let Some(path) = redirect_file {
+                // Ignore any leftover redirect from an earlier attempt.
+                let _ = std::fs::remove_file(path);
+                if matches!(opener, Opener::Default) && open_browser(auth_url.as_str()) {
+                    println!(
+                        "(Opening it in your browser. If nothing opens, copy the address above.)"
+                    );
+                }
+                let address = canvas_cli::with_spinner(
+                    "Waiting for you to sign in in your browser",
+                    wait_for_redirect_file(path),
+                )
+                .await?;
+                code_from_redirect(&address)?
+            } else {
+                if matches!(opener, Opener::Default) && open_browser(auth_url.as_str()) {
+                    println!(
+                        "(Opening it in your browser. If nothing opens, copy the address above.)"
+                    );
+                }
+                println!(
+                    "When you're signed in, the browser goes to an address that starts with\n\
+                     {}?code=\n\
+                     Whatever that page shows, its address is what's needed.",
+                    REDIRECT_URI
+                );
+                loop {
+                    let answer = Text::new("Paste that whole address:").prompt()?;
+                    match code_from_redirect(&answer) {
+                        Ok(code) => break code,
+                        Err(e) => println!("✗ {}", e),
+                    }
                 }
             }
         }
@@ -682,6 +707,26 @@ fn open_browser(url: &str) -> bool {
         .is_ok()
 }
 
+/// Wait for an external browser integration to write the final OAuth redirect
+/// address into `path`, then read and delete the file so the single-use code is
+/// not left on disk.
+async fn wait_for_redirect_file(path: &std::path::Path) -> Result<String, anyhow::Error> {
+    let started = std::time::Instant::now();
+    loop {
+        if started.elapsed() > std::time::Duration::from_secs(30 * 60) {
+            bail!("Gave up waiting for the sign-in redirect after 30 minutes");
+        }
+        if let Ok(contents) = std::fs::read_to_string(path) {
+            let trimmed = contents.trim();
+            if !trimmed.is_empty() {
+                let _ = std::fs::remove_file(path);
+                return Ok(trimmed.to_owned());
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
 /// The authorization code from the address Canvas ends on, or the bare code.
 fn code_from_redirect(input: &str) -> Result<String, anyhow::Error> {
     let input = input.trim();
@@ -689,7 +734,11 @@ fn code_from_redirect(input: &str) -> Result<String, anyhow::Error> {
         bail!("Nothing pasted");
     }
     // Some browsers hide the https:// when you copy the address.
-    let address = if !input.contains("://") && (input.contains("code=") || input.contains("error="))
+    let address = if !input.contains("://")
+        && (input.contains("code=")
+            || input.contains("error=")
+            || input.contains("responsekey=")
+            || input.contains("samlObjectKey="))
     {
         format!("https://{}", input)
     } else {
@@ -710,11 +759,23 @@ fn code_from_redirect(input: &str) -> Result<String, anyhow::Error> {
     if let Some(code) = param("code").filter(|code| !code.is_empty()) {
         return Ok(code);
     }
-    if let Some(error) = param("error") {
+    if let Some(error) =
+        param("error").filter(|e| !e.is_empty() && !e.eq_ignore_ascii_case("false"))
+    {
         match param("error_description") {
             Some(description) => bail!("Canvas says: {} ({})", description, error),
             None => bail!("Canvas says: {} (sign in again with the link above)", error),
         }
+    }
+    let is_saml_callback = url.query_pairs().any(|(key, _)| {
+        key.eq_ignore_ascii_case("responsekey") || key.eq_ignore_ascii_case("samlObjectKey")
+    });
+    if is_saml_callback {
+        bail!(
+            "That is an intermediate Canvas SAML sign-in address, not the final OAuth redirect: \
+             finish signing in and copy the address starting with {}?code=",
+            REDIRECT_URI
+        );
     }
     bail!("That address has no ?code= in it: copy it from the page you end on after signing in")
 }
@@ -822,10 +883,42 @@ mod tests {
     }
 
     #[test]
+    fn code_ignores_error_false_and_explains_saml_redirect() {
+        let url = "https://00000000-0000-0000-0000-000000000001.dub.login.instructure.com/?realm=/alpha&responsekey=11111111-1111-1111-1111-111111111111&samlObjectKey=11111111-1111-1111-1111-111111111111&error=false";
+        let e = code_from_redirect(url).unwrap_err();
+        assert!(e.to_string().contains("SAML"), "{}", e);
+        assert!(!e.to_string().contains("Canvas says: false"), "{}", e);
+
+        let no_scheme = "00000000-0000-0000-0000-000000000001.dub.login.instructure.com/?realm=/alpha&responsekey=11111111-1111-1111-1111-111111111111&samlObjectKey=11111111-1111-1111-1111-111111111111&error=false";
+        let e2 = code_from_redirect(no_scheme).unwrap_err();
+        assert!(e2.to_string().contains("SAML"), "{}", e2);
+    }
+
+    #[test]
     fn code_missing() {
         assert!(code_from_redirect("https://sso.canvaslms.com/canvas/login").is_err());
         assert!(code_from_redirect("https://sso.canvaslms.com/canvas/login?code=").is_err());
+        assert!(code_from_redirect("https://sso.canvaslms.com/canvas/login?error=false")
+            .unwrap_err()
+            .to_string()
+            .contains("no ?code="));
         assert!(code_from_redirect("not a code").is_err());
+    }
+
+    #[tokio::test]
+    async fn redirect_file_reads_and_removes() {
+        let path = std::env::temp_dir().join(format!(
+            "canvas-cli-redirect-test-{}",
+            std::process::id()
+        ));
+        std::fs::write(
+            &path,
+            "https://sso.canvaslms.com/canvas/login?code=xyz123\n",
+        )
+        .unwrap();
+        let got = wait_for_redirect_file(&path).await.unwrap();
+        assert_eq!(code_from_redirect(&got).unwrap(), "xyz123");
+        assert!(!path.exists(), "redirect file should be deleted after reading");
     }
 
     #[test]
